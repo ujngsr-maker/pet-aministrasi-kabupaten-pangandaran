@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Peta Administrasi Kabupaten Pangandaran</title>
+  
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  
+  <style>
+    * { box-sizing: border-box; }
+    body, html {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+    #map {
+      width: 100%;
+      height: 100vh;
+    }
+    .info-panel {
+      padding: 12px 16px;
+      background: rgba(255, 255, 255, 0.96);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      border-radius: 10px;
+      line-height: 1.5;
+      color: #1e293b;
+      max-width: 290px;
+      border-left: 5px solid #0d9488;
+    }
+    .info-panel h4 {
+      margin: 0 0 4px;
+      color: #0f766e;
+      font-size: 16px;
+    }
+    .filter-box {
+      background: rgba(255, 255, 255, 0.96);
+      padding: 10px 12px;
+      border-radius: 10px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      margin-top: 10px;
+      max-width: 290px;
+    }
+    .filter-box select {
+      width: 100%;
+      padding: 7px 8px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      font-size: 13px;
+      color: #334155;
+      outline: none;
+    }
+    #status-badge {
+      margin-top: 8px;
+      font-size: 12px;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .kecamatan-label {
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      font-weight: 700;
+      font-size: 11px;
+      color: #0f172a;
+      text-shadow: 1px 1px 2px #ffffff, -1px -1px 2px #ffffff, 1px -1px 2px #ffffff, -1px 1px 2px #ffffff;
+      pointer-events: none;
+    }
+    .legend {
+      line-height: 22px;
+      color: #334155;
+      background: rgba(255, 255, 255, 0.96);
+      padding: 10px 14px;
+      border-radius: 10px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      font-size: 12px;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      margin-top: 4px;
+    }
+    .legend-color {
+      width: 16px;
+      height: 16px;
+      margin-right: 8px;
+      border-radius: 4px;
+      background: #0d9488;
+      opacity: 0.7;
+    }
+    .legend-line {
+      width: 16px;
+      height: 0;
+      margin-right: 8px;
+      border-bottom: 2px dashed #1e293b;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <script>
+    // 1. Inisialisasi Peta (Titik tengah di Kabupaten Pangandaran)
+    const map = L.map('map').setView([-7.6673, 108.5320], 11);
+
+    // 2. Pilihan Peta Dasar (Basemap)
+    const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    const satelit = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      attribution: 'Tiles &copy; Esri'
+    });
+
+    const petaTerang = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap &copy; CARTO'
+    });
+
+    L.control.layers({
+      "Peta Jalan (OSM)": osm,
+      "Peta Terang (Minimalis)": petaTerang,
+      "Citra Satelit": satelit
+    }, null, { position: 'topleft' }).addTo(map);
+
+    // 3. Daftar 10 Kecamatan di Kabupaten Pangandaran
+    const daftarKecamatan = [
+      "Cigugur", "Cijulang", "Cimerak", "Kalipucang", "Langkaplancar",
+      "Mangunjaya", "Padaherang", "Pangandaran", "Parigi", "Sidamulih"
+    ];
+
+    // 4. Pewarnaan Otomatis & Konsisten
+    function getColor(nama) {
+      const palette = [
+        '#0d9488', '#2563eb', '#059669', '#d97706', '#dc2626',
+        '#7c3aed', '#db2777', '#ea580c', '#4f46e5', '#65a30d'
+      ];
+      let hash = 0;
+      for (let i = 0; i < nama.length; i++) {
+        hash = nama.charCodeAt(i) + ((hash << 5) - hash);
+      }
+      return palette[Math.abs(hash) % palette.length];
+    }
+
+    // Ambil nama kecamatan dari properti GeoJSON
+    function getNamaKecamatan(props) {
+      let raw = props.NAME_3 || props.WADMKC || props.NAMOBJ || props.district || props.kecamatan || props.name || "Wilayah";
+      return raw.replace(/^Kecamatan\s+/i, '').trim();
+    }
+
+    function styleWilayah(feature) {
+      const nama = getNamaKecamatan(feature.properties);
+      return {
+        fillColor: getColor(nama),
+        weight: 2.5,
+        opacity: 1,
+        color: '#1e293b',
+        dashArray: '4',
+        fillOpacity: 0.45
+      };
+    }
+
+    // 5. Panel Informasi & Dropdown Pilih Kecamatan
+    const info = L.control({ position: 'topright' });
+    info.onAdd = function () {
+      const container = L.DomUtil.create('div');
+      
+      this._div = L.DomUtil.create('div', 'info-panel', container);
+      this.update();
+
+      const filterDiv = L.DomUtil.create('div', 'filter-box', container);
+      let optionsHTML = '<option value="">-- Pilih Kecamatan (10 Wilayah) --</option>';
+      daftarKecamatan.forEach(kec => {
+        optionsHTML += `<option value="${kec.toLowerCase()}">Kec. ${kec}</option>`;
+      });
+      filterDiv.innerHTML = `
+        <select id="pilih-kecamatan">${optionsHTML}</select>
+        <div id="status-badge">Memuat batas Kecamatan Pangandaran...</div>
+      `;
+      
+      L.DomEvent.disableClickPropagation(container);
+      return container;
+    };
+
+    info.update = function (props) {
+      if (props) {
+        const nama = getNamaKecamatan(props);
+        const kab = props.NAME_2 || props.WADMKK || 'Pangandaran';
+        const prov = props.NAME_1 || props.WADMPR || 'Jawa Barat';
+        this._div.innerHTML = `
+          <h4>Kabupaten ${kab}</h4>
+          <strong>Kecamatan ${nama}</strong><br>
+          <span style="font-size:12px; color:#64748b;">Provinsi ${prov}</span>
+        `;
+      } else {
+        this._div.innerHTML = `
+          <h4>Peta Administrasi Pangandaran</h4>
+          <span style="font-size:13px;">Arahkan kursor atau klik kecamatan untuk melihat detail batas wilayah.</span>
+        `;
+      }
+    };
+    info.addTo(map);
+
+    // 6. Logika Interaksi Peta
+    let geojsonLayer;
+    const layerMap = {};
+
+    function highlightFeature(e) {
+      const layer = e.target;
+      layer.setStyle({
+        weight: 3.5,
+        color: '#0f172a',
+        dashArray: '',
+        fillOpacity: 0.72
+      });
+      layer.bringToFront();
+      info.update(layer.feature.properties);
+    }
+
+    function resetHighlight(e) {
+      if (geojsonLayer) geojsonLayer.resetStyle(e.target);
+      info.update();
+    }
+
+    function zoomToFeature(e) {
+      map.fitBounds(e.target.getBounds());
+    }
+
+    function onEachFeature(feature, layer) {
+      const nama = getNamaKecamatan(feature.properties);
+      layerMap[nama.toLowerCase()] = layer;
+
+      layer.bindPopup(`
+        <div style="text-align:center;">
+          <strong style="font-size:14px; color:#0f766e;">Kecamatan ${nama}</strong><br>
+          <span style="font-size:12px; color:#475569;">Kabupaten Pangandaran, Jawa Barat</span>
+        </div>
+      `);
+
+      layer.bindTooltip(nama, {
+        permanent: true,
+        direction: 'center',
+        className: 'kecamatan-label'
+      });
+
+      layer.on({
+        mouseover: highlightFeature,
+        mouseout: resetHighlight,
+        click: zoomToFeature
+      });
+    }
+
+    // Event Dropdown Pilih Kecamatan
+    document.addEventListener('change', function(e) {
+      if (e.target && e.target.id === 'pilih-kecamatan') {
+        const val = e.target.value;
+        if (val && layerMap[val]) {
+          const targetLayer = layerMap[val];
+          map.fitBounds(targetLayer.getBounds());
+          targetLayer.openPopup();
+          info.update(targetLayer.feature.properties);
+        }
+      }
+    });
+
+    function setStatus(pesan, sukses = true) {
+      const badge = document.getElementById('status-badge');
+      if (!badge) return;
+      badge.textContent = pesan;
+      badge.style.background = sukses ? '#ecfdf5' : '#fef2f2';
+      badge.style.color = sukses ? '#047857' : '#b91c1c';
+      badge.style.borderColor = sukses ? '#a7f3d0' : '#fecaca';
+    }
+
+    // 7. Memuat dan Menyaring Khusus Kabupaten Pangandaran dari File GeoJSON di Repo Anda
+    fetch('Indonesia_subdistricts%20(3).geojson')
+      .then(response => {
+        if (!response.ok) throw new Error('File GeoJSON tidak ditemukan di repositori');
+        return response.json();
+      })
+      .then(data => {
+        const namaKecamatanPangandaran = daftarKecamatan.map(k => k.toLowerCase());
+        
+        // Filter agar mengambil seluruh 10 kecamatan di Kabupaten Pangandaran
+        // (Termasuk jika di dataset lama masih tercatat di bawah induk Kabupaten Ciamis)
+        const fiturPangandaran = data.features.filter(f => {
+          const p = f.properties || {};
+          const kab = (p.NAME_2 || p.WADMKK || p.regency || p.kabupaten || '').toString().toLowerCase();
+          const prov = (p.NAME_1 || p.WADMPR || p.province || '').toString().toLowerCase();
+          const kec = getNamaKecamatan(p).toLowerCase();
+
+          if (kab.includes('pangandaran')) return true;
+          if ((kab.includes('ciamis') || prov.includes('jawa barat')) && namaKecamatanPangandaran.includes(kec)) {
+            return true;
+          }
+          return false;
+        });
+
+        const geojsonPangandaran = {
+          type: 'FeatureCollection',
+          features: fiturPangandaran
+        };
+
+        geojsonLayer = L.geoJSON(geojsonPangandaran, {
+          style: styleWilayah,
+          onEachFeature: onEachFeature
+        }).addTo(map);
+
+        if (fiturPangandaran.length > 0) {
+          map.fitBounds(geojsonLayer.getBounds());
+          setStatus(`Berhasil memuat ${fiturPangandaran.length} kecamatan Pangandaran`, true);
+        } else {
+          setStatus('Data Pangandaran tidak ditemukan dalam file', false);
+        }
+      })
+      .catch(err => {
+        console.error(err);
+        setStatus('Gagal memuat file GeoJSON: ' + err.message, false);
+      });
+
+    // 8. Legenda
+    const legend = L.control({ position: 'bottomright' });
+    legend.onAdd = function () {
+      const div = L.DomUtil.create('div', 'legend');
+      div.innerHTML = `
+        <strong>Legenda Peta</strong>
+        <div class="legend-item"><div class="legend-color"></div> Wilayah Kecamatan (10)</div>
+        <div class="legend-line"></div> Batas Administrasi Kecamatan</div>
+      `;
+      return div;
+    };
+    legend.addTo(map);
+  </script>
+
+</body>
+</html>
